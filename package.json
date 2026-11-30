@@ -1,8 +1,8 @@
 {
   "name": "orca-helper-vscode",
   "displayName": "ORCA 6 Helper",
-  "description": "All-in-one VS Code extension for ORCA 6 quantum chemistry: syntax highlighting, completions, hover docs, diagnostics, output outline TOC, 3D molecular & trajectory visualization, convergence charts, vibrational animations, and IR/UV-Vis spectra.",
-  "version": "0.2.0",
+  "description": "All-in-one VS Code extension for ORCA 6 quantum chemistry & molecular workflows: syntax highlighting, completions, hover docs, diagnostics, output outline TOC, 3D visualization, convergence/IR/UV-Vis charts, multi-format support (.mol2/.pdb/.sdf/.gro/.gjf/.cif/.vasp), and one-click format conversion.",
+  "version": "0.3.0",
   "publisher": "cytwyatt",
   "author": {
     "name": "cytwyatt",
@@ -34,6 +34,11 @@
     "computational chemistry",
     "dft",
     "xyz",
+    "mol2",
+    "pdb",
+    "sdf",
+    "gaussian",
+    "gromacs",
     "trajectory",
     "vibrational frequencies",
     "3dmol"
@@ -48,6 +53,8 @@
     "onView:orcaHelper.outlineView",
     "onView:orcaHelper.workspaceView",
     "onCommand:orcaHelper.openViewer",
+    "onCommand:orcaHelper.convertFormat",
+    "onCommand:orcaHelper.convertFormatFromExplorer",
     "onCommand:orcaHelper.validateInput",
     "onStartupFinished"
   ],
@@ -188,8 +195,18 @@
       },
       {
         "command": "orcaHelper.openRelatedFile",
-        "title": "ORCA 6: Switch Between Related Files (.inp / .out / _trj.xyz / .allxyz / .hess)",
+        "title": "ORCA 6: Switch Between Related Files (.inp / .out / .mol2 / .pdb / .xyz / .hess)",
         "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "orcaHelper.convertFormat",
+        "title": "ORCA 6: Convert Molecular / Input Format (Save to Input Folder)",
+        "icon": "$(export)"
+      },
+      {
+        "command": "orcaHelper.convertFormatFromExplorer",
+        "title": "ORCA 6: Convert Format (Save to Input Folder)...",
+        "icon": "$(export)"
       },
       {
         "command": "orcaHelper.copyGeometryAsOrca",
@@ -204,6 +221,11 @@
           "group": "navigation"
         },
         {
+          "command": "orcaHelper.convertFormat",
+          "when": "orcaHelper.isSupportedFile",
+          "group": "navigation"
+        },
+        {
           "command": "orcaHelper.openRelatedFile",
           "when": "orcaHelper.isSupportedFile",
           "group": "navigation"
@@ -212,7 +234,12 @@
       "explorer/context": [
         {
           "command": "orcaHelper.openViewerFromExplorer",
-          "when": "resourceExtname =~ /^\\.(inp|out|orcaout|xyz|trj|allxyz|hess|engrad|log)$/i",
+          "when": "resourceExtname =~ /^\\.(inp|out|orcaout|xyz|trj|allxyz|hess|engrad|log|mol2|pdb|ent|sdf|mol|gro|gjf|com|cif|vasp|poscar)$/i || resourceFilename =~ /^(POSCAR|CONTCAR)(\\..+)?$/i",
+          "group": "navigation"
+        },
+        {
+          "command": "orcaHelper.convertFormatFromExplorer",
+          "when": "resourceExtname =~ /^\\.(inp|out|orcaout|xyz|trj|allxyz|hess|engrad|log|mol2|pdb|ent|sdf|mol|gro|gjf|com|cif|vasp|poscar)$/i || resourceFilename =~ /^(POSCAR|CONTCAR)(\\..+)?$/i",
           "group": "navigation"
         }
       ],
@@ -224,6 +251,11 @@
         },
         {
           "command": "orcaHelper.openViewer",
+          "when": "view == orcaHelper.outlineView || view == orcaHelper.summaryView",
+          "group": "navigation"
+        },
+        {
+          "command": "orcaHelper.convertFormat",
           "when": "view == orcaHelper.outlineView || view == orcaHelper.summaryView",
           "group": "navigation"
         },

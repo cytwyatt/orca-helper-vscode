@@ -42,15 +42,29 @@ Supports `.inp`, `.out` / `.orcaout` / `.log` (auto-detected via ORCA header), `
   - Vibrational frequency table (highlighting imaginary modes) with **one-click 3D normal-mode animation** (adjustable amplitude, speed, and displacement vectors).
   - Interactive Lorentzian-broadened **IR spectrum** and Gaussian-broadened **TD-DFT UV-Vis spectrum**.
 
+### 3. Multi-Format Structure Support & Cross-Format Converter
+Beyond ORCA native files, ORCA 6 Helper natively parses, previews in 3D, and converts between common computational chemistry & molecular modeling formats:
+- **Supported Non-ORCA Formats**: Tripos **`.mol2`** (SYBYL & AMBER/GAFF atom types, explicit bonds, partial charges), **`.pdb` / `.ent`** (`ATOM`/`HETATM`, `MODEL`/`ENDMDL`, `CONECT`, `CRYST1`), MDL **`.sdf` / `.mol`** (V2000 & V3000, formal charges, multi-record), GROMACS **`.gro`** (nm → Å auto-conversion & periodic box), Gaussian **`.gjf` / `.com`** (Link0, route, `--Link1--`, ghost `Bq`), **`.cif`**, and VASP **`POSCAR` / `CONTCAR` / `.vasp`**.
+- **One-Click Format Conversion (Saved to Input Folder)**:
+  - Convert between any supported formats (`.inp`, `.mol2`, `.xyz`, `.gjf`, `.com`, `.pdb`, `.sdf`, `.mol`, `.gro`, `.cif`, `.vasp`) directly from the **editor title bar**, **3D Viewer toolbar (`Convert...`)**, **Job Summary sidebar**, **Command Palette**, or **Explorer right-click menu** (including **batch conversion** of multiple selected files).
+  - Defaults to saving the converted file **right inside the source input file's directory** with smart filename suggestions and conflict handling.
+  - Automatically infers net charge & electron-parity-consistent spin multiplicity when generating ORCA `.inp` / Gaussian `.gjf` files, perceives covalent bonds & SYBYL types when exporting to `.mol2`/`.sdf`/`.pdb`, and embeds ORCA partial charges into `.mol2`.
+
 ---
 
 ## Supported File Formats
 
 | Extension | Capabilities |
 | :--- | :--- |
-| `.inp` | Syntax highlighting, completions, hover (0-based atom index), snippets, real-time diagnostics, outline, 3D geometry preview |
-| `.out`, `.orcaout`, `.log` | Auto-detected ORCA output highlighting, TOC outline, job summary, 3D trajectory, convergence plots, MOs, charges, frequencies/animations, IR, UV-Vis, thermochemistry |
-| `.xyz`, `*_trj.xyz`, `.trj`, `.allxyz` | Single- and multi-frame 3D trajectory playback (including ORCA scan `.allxyz`, NEB/IRC trajectories), energy curve, keyboard controls (`Space`, `←`/`→`) |
+| `.inp` | Syntax highlighting, completions, hover (0-based atom index), snippets, real-time diagnostics, outline, 3D geometry preview, format conversion |
+| `.out`, `.orcaout`, `.log` | Auto-detected ORCA output highlighting, TOC outline, job summary, 3D trajectory, convergence plots, MOs, charges, frequencies/animations, IR, UV-Vis, thermochemistry, export/conversion (with partial charges to `.mol2`) |
+| `.xyz`, `*_trj.xyz`, `.trj`, `.allxyz` | Single- and multi-frame 3D trajectory playback (including ORCA scan `.allxyz`, NEB/IRC trajectories), energy curve, keyboard controls (`Space`, `←`/`→`), conversion |
+| `.mol2` | Single- and multi-molecule 3D preview with explicit bonds & partial-charge coloring/table (supports both SYBYL and AMBER/GAFF types), outline, conversion |
+| `.pdb`, `.ent` | Single- and multi-MODEL 3D preview with `CONECT` bonds and `CRYST1` unit-cell wireframe, outline, conversion |
+| `.sdf`, `.mol` | MDL V2000 & V3000 parsing (single & multi-molecule), explicit bonds, formal charges (`M  CHG`), SD energy extraction, 3D preview & conversion |
+| `.gro` | GROMACS single- and multi-frame trajectory preview (auto `nm → Å` conversion + periodic box wireframe), outline, conversion |
+| `.gjf`, `.com` | Gaussian input parsing (Link0, route keywords, charge/mult, `Bq` ghost atoms, `--Link1--`), 3D preview, one-click conversion to ORCA `.inp` and other formats |
+| `.cif`, `.vasp`, `.poscar`, `POSCAR`, `CONTCAR` | Periodic crystal structures (fractional & Cartesian coordinates, unit-cell wireframe), 3D preview & conversion |
 | `.hess` | Geometry (auto-converted Bohr → Å), vibrational frequencies, 3D normal-mode animations (`◀`/`▶` mode stepper, vector arrows, 20-frame XYZ export), simulated IR spectrum |
 | `.engrad` | Geometry (auto-converted Bohr → Å), total energy, 3D nuclear gradient vector arrows |
 
@@ -58,10 +72,11 @@ Supports `.inp`, `.out` / `.orcaout` / `.log` (auto-detected via ORCA header), `
 
 ## Quick Start
 
-1. Open any `.inp`, `.out`, `.xyz`, `.hess`, or `.engrad` file in VS Code.
+1. Open any `.inp`, `.out`, `.xyz`, `.mol2`, `.pdb`, `.sdf`, `.gro`, `.gjf`, `.cif`, `.vasp`, `.hess`, or `.engrad` file in VS Code.
 2. Click the **Preview** icon in the editor title bar (or click **`ORCA 6: ...`** in the bottom-right status bar) to launch the **3D Structure & Analysis Viewer**.
-3. Click the **Switch Related File** icon in the editor title bar (`ORCA 6: Switch Between Related Files`) to jump between matching `.inp` / `.out` / `_trj.xyz` / `.xyz` / `.hess` / `.engrad` files.
-4. Run **`ORCA 6: Insert Calculation Template`** from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) to scaffold a new ORCA 6 input file.
+3. Click the **Export / Convert** icon in the editor title bar (or **`Convert...`** in the 3D Viewer, or right-click file(s) in Explorer → **`ORCA 6: Convert Format (Save to Input Folder)...`**) to convert between formats and save directly into the input file's folder.
+4. Click the **Switch Related File** icon in the editor title bar (`ORCA 6: Switch Between Related Files`) to jump between matching `.inp` / `.out` / `.mol2` / `.pdb` / `.xyz` / `_trj.xyz` / `.hess` / `.engrad` files.
+5. Run **`ORCA 6: Insert Calculation Template`** from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) to scaffold a new ORCA 6 input file.
 
 ---
 

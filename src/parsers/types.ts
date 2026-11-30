@@ -8,19 +8,53 @@ export interface Atom {
   hasEcp?: boolean;
   fragment?: number;
   line?: number; // 0-based line in source file
-  charge?: number; // optional atomic charge
+  charge?: number; // optional partial atomic charge (e.g. MOL2)
+  formalCharge?: number; // optional integer formal charge (e.g. SDF/PDB)
+  atomName?: string; // original atom name (e.g. CA, OW, C1)
+  atomType?: string; // original force-field / SYBYL atom type (e.g. C.ar, N.am)
+  residueName?: string; // residue / substructure name (e.g. LIG, ALA, SOL)
+  residueId?: number; // 1-based residue / substructure sequence number
+  chainId?: string; // PDB chain identifier
+  isHetatm?: boolean; // PDB HETATM flag
   gx?: number; // optional gradient vector (Eh/bohr)
   gy?: number;
   gz?: number;
+}
+
+export interface Bond {
+  from: number; // 0-based atom index
+  to: number; // 0-based atom index
+  order: number; // 1, 2, 3, or 1.5 for aromatic/amide
+  type?: string; // original bond type token (e.g. '1', '2', '3', 'ar', 'am')
+}
+
+export interface UnitCell {
+  // Crystallographic lengths (Angstrom) and angles (degrees)
+  a: number;
+  b: number;
+  c: number;
+  alpha: number;
+  beta: number;
+  gamma: number;
+  // Optional 3x3 lattice vectors in Angstrom: [ax,ay,az], [bx,by,bz], [cx,cy,cz]
+  vectors?: [
+    [number, number, number],
+    [number, number, number],
+    [number, number, number]
+  ];
+  spaceGroup?: string;
 }
 
 export interface GeometryFrame {
   index: number; // 0-based frame index
   label: string;
   atoms: Atom[];
+  bonds?: Bond[];
+  cell?: UnitCell;
   energy?: number; // Eh
   line?: number; // 0-based line in source file
   comment?: string;
+  title?: string;
 }
 
 export interface ConvergenceCriterion {
@@ -140,10 +174,24 @@ export interface OutlineSection {
   children?: OutlineSection[];
 }
 
+export type OrcaSupportedFileType =
+  | 'orca-input'
+  | 'orca-output'
+  | 'xyz'
+  | 'hess'
+  | 'engrad'
+  | 'mol2'
+  | 'pdb'
+  | 'sdf'
+  | 'gro'
+  | 'gaussian-input'
+  | 'cif'
+  | 'vasp';
+
 export interface ParsedOrcaData {
   filePath: string;
   fileName: string;
-  fileType: 'orca-input' | 'orca-output' | 'xyz' | 'hess' | 'engrad';
+  fileType: OrcaSupportedFileType;
   orcaVersion?: string;
   status: 'normal' | 'converged' | 'error' | 'running' | 'input' | 'structure';
   runtime?: string;
@@ -166,6 +214,8 @@ export interface ParsedOrcaData {
   mullikenCharges: AtomicCharge[];
   loewdinCharges: AtomicCharge[];
   hirshfeldCharges: AtomicCharge[];
+  fileCharges?: AtomicCharge[];
+  cell?: UnitCell;
   dipole?: DipoleMoment;
   frequencies: VibrationalMode[];
   imaginaryCount: number;

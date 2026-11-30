@@ -48,6 +48,13 @@ export class OrcaViewerPanel {
     }
   }
 
+  public static refreshRelatedIfOpen(filePath: string): void {
+    const existing = OrcaViewerPanel.panels.get(filePath);
+    if (existing && existing.isReady) {
+      existing.postData();
+    }
+  }
+
   private constructor(
     panel: vscode.WebviewPanel,
     extensionUri: vscode.Uri,
@@ -90,6 +97,13 @@ export class OrcaViewerPanel {
             break;
           case 'loadRelatedFile':
             await this.loadRelatedFile(String(msg.filePath || ''));
+            break;
+          case 'convertFormat':
+            await vscode.commands.executeCommand(
+              'orcaHelper.convertFormat',
+              vscode.Uri.file(this.currentData.filePath),
+              typeof msg.frameIndex === 'number' ? msg.frameIndex : undefined
+            );
             break;
           case 'savePng':
             await this.savePng(String(msg.dataUrl || ''));
@@ -340,6 +354,7 @@ export class OrcaViewerPanel {
         <span id="version-badge" class="badge badge-info hidden"></span>
       </div>
       <div class="topbar-actions">
+        <button id="btn-convert-format" class="primary" title="Convert this file to another molecular / input format (saves to input folder)">Convert...</button>
         <button id="btn-copy-orca" title="Copy current frame as ORCA * xyz block">Copy * xyz</button>
         <button id="btn-export-xyz" title="Save current frame as .xyz">Export XYZ</button>
         <button id="btn-screenshot" title="Save 3D view as PNG">PNG</button>
@@ -367,6 +382,7 @@ export class OrcaViewerPanel {
           </select>
           <select id="color-select" title="Atom Coloring">
             <option value="element">Color: Element</option>
+            <option value="file">Charge: File / MOL2</option>
             <option value="mulliken">Charge: Mulliken</option>
             <option value="loewdin">Charge: Loewdin</option>
             <option value="hirshfeld">Charge: Hirshfeld</option>
@@ -376,6 +392,7 @@ export class OrcaViewerPanel {
           <button id="btn-reset-view" title="Reset camera">Reset</button>
           <button id="btn-bg-toggle" title="Toggle Dark/Light 3D background">BG</button>
           <label id="wrap-ghosts"><input type="checkbox" id="chk-ghosts" checked /> Ghosts</label>
+          <label id="wrap-cell" class="hidden"><input type="checkbox" id="chk-cell" checked /> Cell</label>
           <label id="wrap-dipole" class="hidden"><input type="checkbox" id="chk-dipole" /> Dipole</label>
           <label id="wrap-grad" class="hidden"><input type="checkbox" id="chk-grad" checked /> Gradients</label>
         </div>
@@ -565,6 +582,7 @@ export class OrcaViewerPanel {
             <div class="section-title">
               <span>Atomic Charges (click row to flash atom)</span>
               <select id="charge-scheme">
+                <option value="file">File / MOL2</option>
                 <option value="mulliken">Mulliken</option>
                 <option value="loewdin">Loewdin</option>
                 <option value="hirshfeld">Hirshfeld</option>

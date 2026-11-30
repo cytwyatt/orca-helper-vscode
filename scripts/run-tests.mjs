@@ -331,6 +331,367 @@ VIBRATIONAL FREQUENCIES
   assert.ok(Math.abs(enrichedMode6.irIntensity - 73.42) < 0.1);
 });
 
+test('Parse Tripos MOL2 (SYBYL types, bonds, partial charges, multi-molecule & GAFF types)', () => {
+  const sybylMol2 = `@<TRIPOS>MOLECULE
+acetate_anion
+ 7 6 1 0 0
+SMALL
+USER_CHARGES
+E = -228.512345
+
+@<TRIPOS>ATOM
+      1 C1          0.0000    0.0000    0.0000 C.2       1 ACE    0.7200
+      2 O1          1.2500    0.0000    0.0000 O.co2     1 ACE   -0.7600
+      3 O2         -0.6250    1.0825    0.0000 O.co2     1 ACE   -0.7600
+      4 C2         -0.7500   -1.3000    0.0000 C.3       1 ACE   -0.2900
+      5 H1         -0.0500   -2.1400    0.0000 H         1 ACE    0.0300
+      6 H2         -1.3800   -1.3600    0.8900 H         1 ACE    0.0300
+      7 H3         -1.3800   -1.3600   -0.8900 H         1 ACE    0.0300
+@<TRIPOS>BOND
+     1     1     2 ar
+     2     1     3 ar
+     3     1     4 1
+     4     4     5 1
+     5     4     6 1
+     6     4     7 1
+`;
+  const parsed = parsers.parseAnyOrcaFile(sybylMol2, '/tmp/acetate.mol2');
+  assert.ok(parsed, 'Expected .mol2 to parse');
+  assert.equal(parsed.fileType, 'mol2');
+  assert.equal(parsed.formula, 'C2H3O2');
+  assert.equal(parsed.nAtoms, 7);
+  assert.equal(parsed.charge, -1);
+  assert.equal(parsed.frames.length, 1);
+  assert.equal(parsed.frames[0].bonds.length, 6);
+  assert.equal(parsed.frames[0].bonds[0].order, 1.5);
+  assert.equal(parsed.fileCharges.length, 7);
+  assert.ok(Math.abs(parsed.finalEnergyEh - -228.512345) < 1e-6);
+
+  // GAFF lowercase types (ca=C not Ca, os=O not Os, cl=Cl) vs SYBYL Ca=Calcium
+  const gaffMol2 = `@<TRIPOS>MOLECULE
+gaff_test
+ 4 2 1 0 0
+SMALL
+NO_CHARGES
+@<TRIPOS>ATOM
+      1 C1  0.0 0.0 0.0 ca 1 LIG 0.0
+      2 O1  1.4 0.0 0.0 os 1 LIG 0.0
+      3 CL1 2.8 0.0 0.0 cl 1 LIG 0.0
+      4 CA1 5.0 0.0 0.0 Ca 2 ION 2.0
+@<TRIPOS>BOND
+     1 1 2 1
+     2 2 3 1
+`;
+  const gaffParsed = parsers.parseMol2Content(gaffMol2, '/tmp/gaff.mol2');
+  assert.deepEqual(
+    gaffParsed.frames[0].atoms.map((a) => a.element),
+    ['C', 'O', 'Cl', 'Ca']
+  );
+});
+
+test('Parse PDB (ATOM/HETATM, CRYST1, multi-MODEL, CONECT double bond, element inference)', () => {
+  const pdb = `TITLE     FORMALDEHYDE AND ALPHA CARBON TEST
+CRYST1   10.000   12.000   15.000  90.00  90.00  90.00 P 1           1
+MODEL        1
+HETATM    1  C1  FOR A   1       0.000   0.000   0.000  1.00  0.00           C
+HETATM    2  O1  FOR A   1       1.210   0.000   0.000  1.00  0.00           O
+HETATM    3  H1  FOR A   1      -0.540   0.930   0.000  1.00  0.00           H
+HETATM    4  H2  FOR A   1      -0.540  -0.930   0.000  1.00  0.00           H
+ATOM      5  CA  ALA A   2       5.000   0.000   0.000  1.00  0.00
+ENDMDL
+MODEL        2
+HETATM    1  C1  FOR A   1       0.000   0.000   0.050  1.00  0.00           C
+HETATM    2  O1  FOR A   1       1.220   0.000   0.050  1.00  0.00           O
+HETATM    3  H1  FOR A   1      -0.540   0.930   0.050  1.00  0.00           H
+HETATM    4  H2  FOR A   1      -0.540  -0.930   0.050  1.00  0.00           H
+ATOM      5  CA  ALA A   2       5.000   0.000   0.050  1.00  0.00
+ENDMDL
+CONECT    1    2    2    3    4
+CONECT    2    1    1
+CONECT    3    1
+CONECT    4    1
+END
+`;
+  const parsed = parsers.parseAnyOrcaFile(pdb, '/tmp/test.pdb');
+  assert.ok(parsed);
+  assert.equal(parsed.fileType, 'pdb');
+  assert.equal(parsed.frames.length, 2);
+  assert.equal(parsed.frames[0].atoms[4].element, 'C', 'CA in ALA must be Carbon, not Calcium');
+  assert.ok(parsed.cell && Math.abs(parsed.cell.a - 10.0) < 1e-4);
+  const coBond = parsed.frames[0].bonds.find((b) => b.from === 0 && b.to === 1);
+  assert.ok(coBond && coBond.order === 2, `Expected C=O bond order 2, got ${JSON.stringify(coBond)}`);
+});
+
+test('Parse SDF V2000 (multi-record, M CHG, SD energy) and V3000 MOL', () => {
+  const sdf = `hydroxide
+  ORCA6Hlp          3D
+
+  2  1  0  0  0  0  0  0  0  0999 V2000
+    0.0000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+    0.9600    0.0000    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  0  0  0  0
+M  CHG  1   1  -1
+M  END
+> <ENERGY>
+-75.812345
+
+$$$$
+water
+  ORCA6Hlp          3D
+
+  3  2  0  0  0  0  0  0  0  0999 V2000
+    0.0000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+    0.7570    0.5860    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.7570    0.5860    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  0  0  0  0
+  1  3  1  0  0  0  0
+M  END
+$$$$
+`;
+  const parsed = parsers.parseAnyOrcaFile(sdf, '/tmp/mols.sdf');
+  assert.ok(parsed);
+  assert.equal(parsed.frames.length, 2);
+  assert.equal(parsed.frames[0].atoms[0].formalCharge, -1);
+  assert.ok(Math.abs(parsed.frames[0].energy - -75.812345) < 1e-6);
+  assert.equal(parsed.frames[1].bonds.length, 2);
+
+  const v3000 = `v3000_ammonium
+  ORCA6Hlp          3D
+
+  0  0  0     0  0            999 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 5 4 0 0 0
+M  V30 BEGIN ATOM
+M  V30 1 N 0.0 0.0 0.0 0 CHG=1
+M  V30 2 H 0.6 0.6 0.6 0
+M  V30 3 H -0.6 -0.6 0.6 0
+M  V30 4 H -0.6 0.6 -0.6 0
+M  V30 5 H 0.6 -0.6 -0.6 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 1 1 2
+M  V30 2 1 1 3
+M  V30 3 1 1 4
+M  V30 4 1 1 5
+M  V30 END BOND
+M  V30 END CTAB
+M  END
+`;
+  const parsedV3 = parsers.parseAnyOrcaFile(v3000, '/tmp/nh4.mol');
+  assert.ok(parsedV3);
+  assert.equal(parsedV3.formula, 'H4N');
+  assert.equal(parsedV3.charge, 1);
+  assert.equal(parsedV3.frames[0].bonds.length, 4);
+});
+
+test('Parse GROMACS .gro (nm -> Angstrom conversion + box vectors + multi-frame)', () => {
+  const gro = `Water box t= 0.000
+    3
+    1SOL     OW    1   0.100   0.100   0.100
+    1SOL    HW1    2   0.176   0.159   0.100
+    1SOL    HW2    3   0.024   0.159   0.100
+   2.00000   2.00000   2.00000
+Water box t= 1.000
+    3
+    1SOL     OW    1   0.110   0.100   0.100
+    1SOL    HW1    2   0.186   0.159   0.100
+    1SOL    HW2    3   0.034   0.159   0.100
+   2.00000   2.00000   2.00000
+`;
+  const parsed = parsers.parseAnyOrcaFile(gro, '/tmp/water.gro');
+  assert.ok(parsed);
+  assert.equal(parsed.fileType, 'gro');
+  assert.equal(parsed.frames.length, 2);
+  assert.equal(parsed.formula, 'H2O');
+  const o0 = parsed.frames[0].atoms[0];
+  const h1 = parsed.frames[0].atoms[1];
+  const d = Math.hypot(o0.x - h1.x, o0.y - h1.y, o0.z - h1.z);
+  assert.ok(d > 0.9 && d < 1.05, `Expected O-H ~0.96 A after nm->A, got ${d}`);
+  assert.ok(parsed.cell && Math.abs(parsed.cell.a - 20.0) < 1e-4);
+});
+
+test('Parse Gaussian .gjf / .com (Link0, route, freeze flag, Bq ghost, --Link1--)', () => {
+  const gjf = `%nprocshared=8
+%mem=16GB
+%chk=water.chk
+#p B3LYP/def2TZVP EmpiricalDispersion=GD3BJ Opt Freq
+
+Water molecule
+
+0 1
+ O     0   0.000000   0.000000   0.117300
+ H     0   0.000000   0.757000  -0.469200
+ H    -1   0.000000  -0.757000  -0.469200
+ O-Bq      2.000000   0.000000   0.000000
+
+--Link1--
+%chk=water.chk
+#p wB97XD/def2TZVPP SP
+
+Second job
+
+0 1
+ O   0.000000   0.000000   0.117300
+ H   0.000000   0.757000  -0.469200
+ H   0.000000  -0.757000  -0.469200
+
+`;
+  assert.equal(parsers.isGaussianInputContent(gjf), true);
+  assert.equal(parsers.isGaussianInputContent('echo hello world\n'), false);
+  const parsed = parsers.parseAnyOrcaFile(gjf, '/tmp/water.com');
+  assert.ok(parsed);
+  assert.equal(parsed.fileType, 'gaussian-input');
+  assert.equal(parsed.frames.length, 2);
+  assert.equal(parsed.frames[0].atoms[3].isGhost, true);
+  assert.equal(parsed.charge, 0);
+  assert.equal(parsed.multiplicity, 1);
+  assert.ok(parsed.simpleInputKeywords.includes('B3LYP/def2TZVP'));
+});
+
+test('Parse CIF (fractional -> Cartesian + oxidation stripping) and VASP POSCAR', () => {
+  const cif = `data_nacl
+_cell_length_a    5.6400(2)
+_cell_length_b    5.6400
+_cell_length_c    5.6400
+_cell_angle_alpha 90.0
+_cell_angle_beta  90.0
+_cell_angle_gamma 90.0
+_symmetry_space_group_name_H-M 'P 1'
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+Na1 Na1+ 0.00000 0.00000 0.00000
+Cl1 Cl1- 0.50000 0.00000 0.00000
+`;
+  const parsedCif = parsers.parseAnyOrcaFile(cif, '/tmp/nacl.cif');
+  assert.ok(parsedCif);
+  assert.equal(parsedCif.fileType, 'cif');
+  assert.equal(parsedCif.formula, 'ClNa');
+  assert.ok(Math.abs(parsedCif.frames[0].atoms[1].x - 2.82) < 1e-4);
+
+  const poscar = `H2 in box
+1.0
+  10.0  0.0  0.0
+   0.0 10.0  0.0
+   0.0  0.0 10.0
+H
+2
+Direct
+  0.000  0.000  0.000
+  0.074  0.000  0.000
+`;
+  const parsedPoscar = parsers.parseAnyOrcaFile(poscar, '/tmp/POSCAR');
+  assert.ok(parsedPoscar);
+  assert.equal(parsedPoscar.fileType, 'vasp');
+  assert.equal(parsedPoscar.formula, 'H2');
+  assert.ok(Math.abs(parsedPoscar.frames[0].atoms[1].x - 0.74) < 1e-6);
+});
+
+test('Cross-format conversions & round-trips (MOL2 <-> ORCA .inp <-> GJF <-> PDB <-> SDF <-> GRO <-> CIF <-> VASP)', () => {
+  // 1. Convert ORCA water_opt_freq.out -> MOL2 (embeds partial charges + perceives 2 O-H bonds)
+  const outPath = path.join(fixturesDir, 'water_opt_freq.out');
+  const outData = parsers.parseOrcaOutput(fs.readFileSync(outPath, 'utf8'), outPath);
+  const toMol2 = parsers.convertParsedData(outData, { targetFormat: 'mol2' });
+  const reparsedMol2 = parsers.parseMol2Content(toMol2.content, '/tmp/water_opt_freq.mol2');
+  assert.equal(reparsedMol2.formula, 'H2O');
+  assert.equal(reparsedMol2.frames[0].bonds.length, 2, 'Should perceive 2 O-H bonds in water');
+  assert.equal(reparsedMol2.fileCharges.length, 3, 'Should embed ORCA partial charges into MOL2');
+
+  // Verify suggested output path stays in the exact same folder as the input file
+  const suggestedInp = parsers.getSuggestedOutputPath('/work/proj/ligand.mol2', 'orca-inp');
+  assert.equal(suggestedInp, path.join('/work/proj', 'ligand.inp'));
+  const suggestedSameExt = parsers.getSuggestedOutputPath('/work/proj/ligand.mol2', 'mol2');
+  assert.equal(suggestedSameExt, path.join('/work/proj', 'ligand_converted.mol2'));
+  const suggestedPoscar = parsers.getSuggestedOutputPath('/work/proj/POSCAR', 'xyz');
+  assert.equal(suggestedPoscar, path.join('/work/proj', 'POSCAR.xyz'));
+
+  // 2. MOL2 -> ORCA .inp (valid ORCA syntax with 0 diagnostics)
+  const toOrca = parsers.convertParsedData(reparsedMol2, {
+    targetFormat: 'orca-inp',
+    orcaPreset: 'opt-freq-r2scan3c'
+  });
+  const reparsedInp = parsers.parseOrcaInput(toOrca.content, '/tmp/water.inp');
+  assert.equal(
+    reparsedInp.diagnostics.filter((d) => d.severity === 'error').length,
+    0,
+    `Unexpected ORCA diagnostics: ${JSON.stringify(reparsedInp.diagnostics)}`
+  );
+  assert.equal(reparsedInp.data.formula, 'H2O');
+  assert.equal(reparsedInp.data.charge, 0);
+  assert.equal(reparsedInp.data.multiplicity, 1);
+
+  // 3. ORCA .inp -> Gaussian .gjf -> PDB -> SDF -> GRO -> CIF -> VASP -> XYZ round-trip
+  const formats = ['gjf', 'pdb', 'sdf', 'gro', 'cif', 'vasp', 'xyz'];
+  const refA = reparsedInp.data.frames[0].atoms;
+  const refOH = Math.hypot(refA[0].x - refA[1].x, refA[0].y - refA[1].y, refA[0].z - refA[1].z);
+
+  let current = reparsedInp.data;
+  for (const fmt of formats) {
+    const spec = parsers.getConvertFormatSpec(fmt);
+    const conv = parsers.convertParsedData(current, { targetFormat: fmt });
+    const reparsed = parsers.parseAnyOrcaFile(conv.content, `/tmp/roundtrip${spec.ext}`);
+    assert.ok(reparsed, `Failed to re-parse converted format ${fmt}`);
+    assert.equal(reparsed.formula, 'H2O', `Formula mismatch after converting to ${fmt}`);
+    assert.equal(reparsed.nAtoms, 3, `Atom count mismatch after converting to ${fmt}`);
+    const atoms = reparsed.frames[0].atoms;
+    const oAtom = atoms.find((a) => a.element === 'O');
+    const hAtoms = atoms.filter((a) => a.element === 'H');
+    assert.ok(oAtom && hAtoms.length === 2);
+    const dOH = Math.hypot(oAtom.x - hAtoms[0].x, oAtom.y - hAtoms[0].y, oAtom.z - hAtoms[0].z);
+    assert.ok(
+      Math.abs(dOH - refOH) < 0.02,
+      `O-H bond length drifted in ${fmt}: expected ~${refOH.toFixed(4)}, got ${dOH.toFixed(4)}`
+    );
+    current = reparsed;
+  }
+
+  // 4. Smart odd-electron multiplicity inference (OH radical: 9 electrons -> doublet 2)
+  const ohXyz = `2\nOH radical\nO 0.0 0.0 0.0\nH 0.97 0.0 0.0\n`;
+  const ohData = parsers.parseXyzContent(ohXyz, '/tmp/oh.xyz');
+  const inferred = parsers.inferDefaultChargeAndMultiplicity(ohData);
+  assert.equal(inferred.charge, 0);
+  assert.equal(inferred.multiplicity, 2);
+
+  // 5. Multi-frame trajectory conversion (XYZ -> MOL2 -> PDB -> SDF -> GRO preserving all 3 frames)
+  const trjPath = path.join(fixturesDir, 'water_opt_trj.xyz');
+  const trjData = parsers.parseXyzContent(fs.readFileSync(trjPath, 'utf8'), trjPath);
+  assert.equal(trjData.frames.length, 3);
+  let multiCur = trjData;
+  for (const fmt of ['mol2', 'pdb', 'sdf', 'gro']) {
+    const spec = parsers.getConvertFormatSpec(fmt);
+    const conv = parsers.convertParsedData(multiCur, {
+      targetFormat: fmt,
+      frameSelection: 'all'
+    });
+    assert.equal(conv.frameCount, 3, `Expected 3 frames exported for ${fmt}`);
+    const reparsed = parsers.parseAnyOrcaFile(conv.content, `/tmp/multi${spec.ext}`);
+    assert.ok(reparsed, `Failed to re-parse multi-frame ${fmt}`);
+    assert.equal(reparsed.frames.length, 3, `Expected 3 frames re-parsed for ${fmt}`);
+    multiCur = reparsed;
+  }
+
+  // 6. MOL2 with blank title line (common from OpenBabel/RDKit) still parses charge_type & bonds
+  const blankTitleMol2 = `@<TRIPOS>MOLECULE
+
+ 2 1 1 0 0
+SMALL
+USER_CHARGES
+
+@<TRIPOS>ATOM
+      1 O1 0.0 0.0 0.0 O.3 1 MOL -0.5000
+      2 H1 0.96 0.0 0.0 H  1 MOL  0.5000
+@<TRIPOS>BOND
+      1 1 2 1
+`;
+  const blankParsed = parsers.parseMol2Content(blankTitleMol2, '/tmp/blank.mol2');
+  assert.equal(blankParsed.nAtoms, 2);
+  assert.equal(blankParsed.fileCharges.length, 2);
+  assert.equal(blankParsed.frames[0].bonds.length, 1);
+});
+
 console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
 if (failed > 0) {
   process.exit(1);

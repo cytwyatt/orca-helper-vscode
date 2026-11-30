@@ -22,8 +22,9 @@
   // Style state
   let representation = 'ballstick';
   let labelMode = 'none';
-  let colorMode = 'element'; // element | mulliken | loewdin | hirshfeld
+  let colorMode = 'element'; // element | file | mulliken | loewdin | hirshfeld
   let showGhosts = true;
+  let showCell = true;
   let showDipole = false;
   let showGradients = true;
   let darkBg = true;
@@ -99,10 +100,52 @@
     return lines.join('\n');
   }
 
+  function buildMol2ForViewer(realAtoms, bonds, title) {
+    const origToReal = new Map();
+    for (let i = 0; i < realAtoms.length; i++) {
+      origToReal.set(realAtoms[i].index, i + 1);
+    }
+    const mappedBonds = [];
+    for (const b of bonds) {
+      const f = origToReal.get(b.from);
+      const t = origToReal.get(b.to);
+      if (f !== undefined && t !== undefined && f !== t) {
+        const ord = b.order >= 3 ? '3' : b.order === 2 ? '2' : b.order === 1.5 ? 'ar' : '1';
+        mappedBonds.push([f, t, ord]);
+      }
+    }
+    const lines = [
+      '@<TRIPOS>MOLECULE',
+      String(title || 'molecule').replace(/\r?\n/g, ' '),
+      `${realAtoms.length} ${mappedBonds.length} 1 0 0`,
+      'SMALL',
+      'NO_CHARGES',
+      '@<TRIPOS>ATOM'
+    ];
+    for (let i = 0; i < realAtoms.length; i++) {
+      const a = realAtoms[i];
+      const nm = (a.atomName || `${a.element}${i + 1}`).replace(/\s+/g, '_');
+      const chg = typeof a.charge === 'number' && Number.isFinite(a.charge) ? a.charge : 0;
+      lines.push(
+        `${i + 1} ${nm} ${a.x.toFixed(6)} ${a.y.toFixed(6)} ${a.z.toFixed(6)} ${a.element} 1 MOL ${chg.toFixed(4)}`
+      );
+    }
+    lines.push('@<TRIPOS>BOND');
+    for (let i = 0; i < mappedBonds.length; i++) {
+      const [f, t, ord] = mappedBonds[i];
+      lines.push(`${i + 1} ${f} ${t} ${ord}`);
+    }
+    return lines.join('\n');
+  }
+
   function getChargeArrayForScheme(scheme) {
     if (!data) return [];
+    const fileChg = data.fileCharges || [];
+    if (scheme === 'file' && fileChg.length > 0) return fileChg;
     if (scheme === 'loewdin' && data.loewdinCharges.length > 0) return data.loewdinCharges;
     if (scheme === 'hirshfeld' && data.hirshfeldCharges.length > 0) return data.hirshfeldCharges;
+    if (scheme === 'mulliken' && data.mullikenCharges.length > 0) return data.mullikenCharges;
+    if (fileChg.length > 0) return fileChg;
     if (data.mullikenCharges.length > 0) return data.mullikenCharges;
     if (data.loewdinCharges.length > 0) return data.loewdinCharges;
     return data.hirshfeldCharges || [];
@@ -180,9 +223,18 @@
       maxAbsChg = Math.max(maxAbsChg, Math.abs(c.charge));
     }
 
-    // 1. Add real atoms model
+    // 1. Add real atoms model (use MOL2 format when explicit bonds exist so double/triple bonds render)
     if (realAtoms.length > 0) {
-      const mReal = viewer.addModel(buildXyzString(realAtoms, frame.label), 'xyz');
+      let mReal;
+      if (frame.bonds && frame.bonds.length > 0) {
+        mReal = viewer.addModel(buildMol2ForViewer(realAtoms, frame.bonds, frame.label), 'mol2');
+        if (mReal.selectedAtoms({}).length !== realAtoms.length) {
+          viewer.removeModel(mReal);
+          mReal = viewer.addModel(buildXyzString(realAtoms, frame.label), 'xyz');
+        }
+      } else {
+        mReal = viewer.addModel(buildXyzString(realAtoms, frame.label), 'xyz');
+      }
       const modelAtoms = mReal.selectedAtoms({});
       for (let k = 0; k < modelAtoms.length && k < realAtoms.length; k++) {
         modelAtoms[k].orcaAtom = realAtoms[k];
@@ -335,6 +387,44 @@
       }
     }
 
+    // 7. Periodic unit cell box wireframe (.gro / .pdb CRYST1 / .cif / .vasp)
+    const activeCell = frame.cell || data.cell;
+    if (showCell && activeCell && activeCell.vectors && activeCell.vectors.length === 3) {
+      const [va, vb, vc] = activeCell.vectors;
+      const addV = (u, v) => [u[0] + v[0], u[1] + v[1], u[2] + v[2]];
+      const o = [0, 0, 0];
+      const pA = va;
+      const pB = vb;
+      const pC = vc;
+      const pAB = addV(va, vb);
+      const pAC = addV(va, vc);
+      const pBC = addV(vb, vc);
+      const pABC = addV(pAB, vc);
+      const edges = [
+        [o, pA, '#f87171'],
+        [o, pB, '#4ade80'],
+        [o, pC, '#60a5fa'],
+        [pA, pAB, '#94a3b8'],
+        [pA, pAC, '#94a3b8'],
+        [pB, pAB, '#94a3b8'],
+        [pB, pBC, '#94a3b8'],
+        [pC, pAC, '#94a3b8'],
+        [pC, pBC, '#94a3b8'],
+        [pAB, pABC, '#94a3b8'],
+        [pAC, pABC, '#94a3b8'],
+        [pBC, pABC, '#94a3b8']
+      ];
+      for (const [s, e, col] of edges) {
+        viewer.addCylinder({
+          start: { x: s[0], y: s[1], z: s[2] },
+          end: { x: e[0], y: e[1], z: e[2] },
+          radius: 0.035,
+          color: col,
+          opacity: 0.72
+        });
+      }
+    }
+
     // Re-draw measurement overlays if any
     redrawMeasurements();
 
@@ -395,7 +485,16 @@
       const chip = $('atom-info-chip');
       if (chip) {
         chip.classList.remove('hidden');
-        const extra = atom.isGhost ? ' [GHOST]' : atom.hasEcp ? ' [ECP]' : '';
+        const tags = [];
+        if (atom.atomName && atom.atomName !== atom.element) tags.push(atom.atomName);
+        if (atom.atomType) tags.push(atom.atomType);
+        if (atom.residueName) tags.push(`${atom.residueName}${atom.residueId ?? ''}`);
+        if (atom.isGhost) tags.push('GHOST');
+        if (atom.hasEcp) tags.push('ECP');
+        if (typeof atom.charge === 'number' && Number.isFinite(atom.charge)) {
+          tags.push(`q=${atom.charge >= 0 ? '+' : ''}${atom.charge.toFixed(4)}`);
+        }
+        const extra = tags.length > 0 ? ` [${tags.join(' · ')}]` : '';
         chip.textContent = `Atom #${atom.index} (${atom.element}${extra}): (${atom.x.toFixed(4)}, ${atom.y.toFixed(4)}, ${atom.z.toFixed(4)}) Å`;
       }
       return;
@@ -682,6 +781,7 @@
     const hasUv = data.excitedStates.length > 0;
     const hasOrbOrChg =
       data.orbitals.length > 0 ||
+      (data.fileCharges && data.fileCharges.length > 0) ||
       data.mullikenCharges.length > 0 ||
       data.loewdinCharges.length > 0 ||
       data.hirshfeldCharges.length > 0;
@@ -733,8 +833,21 @@
       label: 'Atoms',
       val: data.nGhostAtoms > 0 ? `${data.nAtoms} (${data.nGhostAtoms} ghost)` : String(data.nAtoms)
     });
+    const lastFrame = data.frames && data.frames.length > 0 ? data.frames[data.frames.length - 1] : null;
+    if (lastFrame && lastFrame.bonds && lastFrame.bonds.length > 0) {
+      cards.push({ label: 'Bonds', val: String(lastFrame.bonds.length) });
+    }
+    const cell = data.cell || lastFrame?.cell;
+    if (cell) {
+      cards.push({
+        label: 'Unit Cell',
+        val: `${cell.a.toFixed(2)} × ${cell.b.toFixed(2)} × ${cell.c.toFixed(2)} Å`
+      });
+    }
     if (data.charge !== undefined && data.multiplicity !== undefined) {
       cards.push({ label: 'Charge / Mult', val: `${data.charge} / ${data.multiplicity}` });
+    } else if (data.charge !== undefined) {
+      cards.push({ label: 'Net Charge', val: String(data.charge) });
     }
     if (data.finalEnergyEh !== undefined) {
       cards.push({ label: 'Final Energy', val: `${data.finalEnergyEh.toFixed(8)} Eh` });
@@ -1311,12 +1424,16 @@
     // Charges
     const chgSec = $('charges-section');
     const schemeSel = $('charge-scheme');
+    const hasFileChg = Array.isArray(data.fileCharges) && data.fileCharges.length > 0;
     if (schemeSel) {
+      const optFile = schemeSel.querySelector('option[value="file"]');
+      if (optFile) optFile.disabled = !hasFileChg;
       schemeSel.querySelector('option[value="mulliken"]').disabled = data.mullikenCharges.length === 0;
       schemeSel.querySelector('option[value="loewdin"]').disabled = data.loewdinCharges.length === 0;
       schemeSel.querySelector('option[value="hirshfeld"]').disabled = data.hirshfeldCharges.length === 0;
       if (getChargeArrayForScheme(activeChargeScheme).length === 0) {
-        if (data.mullikenCharges.length > 0) activeChargeScheme = 'mulliken';
+        if (hasFileChg) activeChargeScheme = 'file';
+        else if (data.mullikenCharges.length > 0) activeChargeScheme = 'mulliken';
         else if (data.loewdinCharges.length > 0) activeChargeScheme = 'loewdin';
         else if (data.hirshfeldCharges.length > 0) activeChargeScheme = 'hirshfeld';
       }
@@ -1411,6 +1528,21 @@
     // Update topbar
     $('file-title').textContent = data.fileName;
     renderRelatedBar();
+    const fileTypeLabel = (ft) => {
+      switch (ft) {
+        case 'orca-input':
+          return 'ORCA INPUT';
+        case 'gaussian-input':
+          return 'GAUSSIAN INPUT';
+        case 'gro':
+          return 'GROMACS GRO';
+        case 'vasp':
+          return 'VASP POSCAR';
+        default:
+          return String(ft || '').toUpperCase();
+      }
+    };
+
     const statusBadge = $('status-badge');
     const st = data.status;
     statusBadge.textContent =
@@ -1422,7 +1554,7 @@
             ? 'ERROR'
             : st === 'running'
               ? 'RUNNING / INCOMPLETE'
-              : data.fileType.toUpperCase();
+              : fileTypeLabel(data.fileType);
     statusBadge.className = `badge ${
       st === 'converged' || st === 'normal'
         ? 'badge-ok'
@@ -1445,11 +1577,21 @@
     $('rep-select').value = representation;
     $('chk-ghosts').checked = showGhosts;
     $('wrap-ghosts').classList.toggle('hidden', data.nGhostAtoms === 0);
+    const hasCell = Boolean(data.cell || (data.frames && data.frames.some((f) => f.cell)));
+    $('wrap-cell')?.classList.toggle('hidden', !hasCell);
+    if ($('chk-cell')) $('chk-cell').checked = showCell;
     $('wrap-dipole').classList.toggle('hidden', !data.dipole);
     $('wrap-grad').classList.toggle('hidden', data.fileType !== 'engrad');
+    const hasFileCharges = Array.isArray(data.fileCharges) && data.fileCharges.length > 0;
+    const optColorFile = $('color-select').querySelector('option[value="file"]');
+    if (optColorFile) optColorFile.disabled = !hasFileCharges;
     $('color-select').querySelector('option[value="mulliken"]').disabled = data.mullikenCharges.length === 0;
     $('color-select').querySelector('option[value="loewdin"]').disabled = data.loewdinCharges.length === 0;
     $('color-select').querySelector('option[value="hirshfeld"]').disabled = data.hirshfeldCharges.length === 0;
+    if (colorMode !== 'element' && getChargeArrayForScheme(colorMode).length === 0) {
+      colorMode = 'element';
+      $('color-select').value = 'element';
+    }
     $('ir-fwhm').value = String(irFwhm);
     $('ir-fwhm-val').textContent = `${irFwhm} cm⁻¹`;
 
@@ -1470,7 +1612,11 @@
         data.frames.filter((f) => f.energy !== undefined).length > 1;
       if (data.fileType === 'hess' || (data.frequencies.length > 0 && data.optCycles.length === 0)) {
         switchTab('freq');
-      } else if (data.fileType === 'xyz' && data.frames.length > 1 && hasConv) {
+      } else if (
+        (data.fileType === 'xyz' || data.fileType === 'mol2' || data.fileType === 'sdf') &&
+        data.frames.length > 1 &&
+        hasConv
+      ) {
         switchTab('conv');
       } else {
         switchTab('summary');
@@ -1516,6 +1662,11 @@
       renderFrame(currentFrameIdx, true);
     });
 
+    $('chk-cell')?.addEventListener('change', (e) => {
+      showCell = e.target.checked;
+      renderFrame(currentFrameIdx, true);
+    });
+
     $('chk-dipole').addEventListener('change', (e) => {
       showDipole = e.target.checked;
       renderFrame(currentFrameIdx, true);
@@ -1555,6 +1706,14 @@
         viewer.setBackgroundColor(darkBg ? '#131720' : '#f8fafc');
         renderFrame(currentFrameIdx, true);
       }
+    });
+
+    $('btn-convert-format')?.addEventListener('click', () => {
+      if (!data) return;
+      vscode.postMessage({
+        type: 'convertFormat',
+        frameIndex: currentFrameIdx
+      });
     });
 
     $('btn-copy-orca').addEventListener('click', () => {

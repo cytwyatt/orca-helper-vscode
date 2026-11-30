@@ -4,6 +4,26 @@ All notable changes to **ORCA 6 Helper** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-11-30
+
+### Added
+- **Multi-Format Molecular & Non-ORCA Input Support**:
+  - **Tripos MOL2 (`.mol2`)**: Single- and multi-molecule parsing (`@<TRIPOS>MOLECULE`, `ATOM`, `BOND`), supporting both SYBYL atom types (`C.ar`, `O.co2`, `Ca`) and lowercase AMBER/GAFF types (`ca`, `os`, `cl`), explicit bond orders, and partial charges.
+  - **Protein Data Bank (`.pdb`, `.ent`)**: `ATOM`/`HETATM`, multi-model `MODEL`/`ENDMDL`, `CONECT` bond orders, `CRYST1` unit cells, formal charges, and smart biomolecular element inference.
+  - **MDL SDF / Molfile (`.sdf`, `.mol`)**: Full V2000 & V3000 parsing, multi-molecule `$$$$` libraries, explicit bonds, formal charges (`M  CHG` / `CHG=`), and SD energy extraction.
+  - **GROMACS (`.gro`)**: Single- and multi-frame coordinate parsing with automatic `nm → Å` conversion and orthorhombic/triclinic box vectors.
+  - **Gaussian Input (`.gjf`, `.com`)**: Link0 directives, route keywords, charge/multiplicity, frozen flags, `Bq` ghost atoms, and `--Link1--` multi-job inputs (with content detection for `.com`).
+  - **Periodic Crystal Formats (`.cif`, `.vasp`, `.poscar`, `POSCAR`, `CONTCAR`)**: Fractional-to-Cartesian coordinate conversion and lattice cell support.
+- **Cross-Format Converter (Saves Directly to the Input File's Folder)**:
+  - Convert any supported structure, input, trajectory, or ORCA output file to `.inp` (ORCA 6), `.mol2`, `.xyz`, `.gjf`, `.com`, `.pdb`, `.sdf`, `.mol`, `.gro`, `.cif`, or `.vasp`.
+  - Accessible from the editor title bar, 3D Viewer topbar (`Convert...`), Job Summary sidebar, Command Palette, and Explorer context menu (supporting **multi-file batch conversion** saving each converted file into its respective input directory).
+  - Automatic net charge & electron-parity-consistent spin multiplicity inference for quantum chemistry inputs, `O(N)` spatial-grid bond perception & SYBYL typing, and automatic embedding of ORCA partial charges when converting `.out` to `.mol2`.
+- **3D Viewer & Navigation Upgrades**:
+  - Explicit bond-order rendering in `3Dmol.js` for `.mol2`, `.sdf`, and `.pdb` files.
+  - File / MOL2 partial charge coloring and charge table tab, plus enriched atom click info chips (atom name, SYBYL type, residue, charge).
+  - Toggleable 3D unit-cell wireframe overlay (`Cell`) for periodic structures (`.gro`, `.pdb CRYST1`, `.cif`, `POSCAR`).
+  - Extended sibling file discovery (`Switch Related File` & Viewer `Related:` bar) and Workspace Files view to include all newly supported structure/input formats.
+
 ## [0.2.0] - 2026-11-25
 
 ### Added

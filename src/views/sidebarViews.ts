@@ -114,8 +114,8 @@ export class OrcaSummaryProvider implements vscode.TreeDataProvider<SummaryEntry
     if (!this.data) {
       return [
         new SummaryEntryItem(
-          'Open an ORCA file',
-          '.inp / .out / _trj.xyz / .trj / .allxyz / .hess / .engrad',
+          'Open a chemistry / ORCA file',
+          '.inp / .out / .xyz / .mol2 / .pdb / .sdf / .gro / .gjf / .cif / .vasp',
           'info'
         )
       ];
@@ -133,6 +133,18 @@ export class OrcaSummaryProvider implements vscode.TreeDataProvider<SummaryEntry
         { command: 'orcaHelper.openViewer', title: 'Open Viewer' }
       )
     );
+
+    if (d.frames.length > 0) {
+      items.push(
+        new SummaryEntryItem(
+          'Convert to Another Format...',
+          'Save to input folder (.inp / .mol2 / .xyz / .pdb / .sdf / .gro / .gjf ...)',
+          'export',
+          undefined,
+          { command: 'orcaHelper.convertFormat', title: 'Convert Format' }
+        )
+      );
+    }
 
     const statusIcon =
       d.status === 'converged' || d.status === 'normal'
@@ -164,6 +176,24 @@ export class OrcaSummaryProvider implements vscode.TreeDataProvider<SummaryEntry
         'globe'
       )
     );
+
+    const lastFrame = d.frames.length > 0 ? d.frames[d.frames.length - 1] : undefined;
+    if (lastFrame?.bonds && lastFrame.bonds.length > 0) {
+      items.push(
+        new SummaryEntryItem('Explicit Bonds', `${lastFrame.bonds.length} bonds`, 'git-commit')
+      );
+    }
+
+    const cell = d.cell ?? lastFrame?.cell;
+    if (cell) {
+      items.push(
+        new SummaryEntryItem(
+          'Unit Cell',
+          `${cell.a.toFixed(2)} × ${cell.b.toFixed(2)} × ${cell.c.toFixed(2)} Å (${cell.alpha.toFixed(1)}°, ${cell.beta.toFixed(1)}°, ${cell.gamma.toFixed(1)}°)`,
+          'symbol-struct'
+        )
+      );
+    }
 
     if (d.charge !== undefined && d.multiplicity !== undefined) {
       items.push(
@@ -274,11 +304,20 @@ export class OrcaWorkspaceFileItem extends vscode.TreeItem {
     this.tooltip = uri.fsPath;
     this.resourceUri = uri;
     this.iconPath =
-      ext === '.inp'
+      ext === '.inp' || ext === '.gjf' || ext === '.com'
         ? new vscode.ThemeIcon('file-code')
         : ext === '.trj' || ext === '.allxyz' || fileName.toLowerCase().endsWith('_trj.xyz')
           ? new vscode.ThemeIcon('play')
-          : ext === '.xyz'
+          : ext === '.xyz' ||
+              ext === '.mol2' ||
+              ext === '.pdb' ||
+              ext === '.ent' ||
+              ext === '.sdf' ||
+              ext === '.mol' ||
+              ext === '.gro' ||
+              ext === '.cif' ||
+              ext === '.vasp' ||
+              ext === '.poscar'
             ? new vscode.ThemeIcon('globe')
             : ext === '.hess'
               ? new vscode.ThemeIcon('pulse')
@@ -311,9 +350,9 @@ export class OrcaWorkspaceFilesProvider implements vscode.TreeDataProvider<OrcaW
     }
     const root = vscode.workspace.workspaceFolders[0].uri.fsPath;
     const files = await vscode.workspace.findFiles(
-      '**/*.{inp,out,xyz,trj,allxyz,hess,engrad}',
+      '**/{*.inp,*.out,*.xyz,*.trj,*.allxyz,*.hess,*.engrad,*.mol2,*.pdb,*.ent,*.sdf,*.mol,*.gro,*.gjf,*.com,*.cif,*.vasp,*.poscar,POSCAR,CONTCAR}',
       '**/{node_modules,.git,slurm,slurm_result}/**',
-      150
+      200
     );
     files.sort((a, b) => a.fsPath.localeCompare(b.fsPath));
     return files.map((uri) => new OrcaWorkspaceFileItem(uri, root));

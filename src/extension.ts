@@ -2,8 +2,19 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
+  CONVERT_FORMAT_SPECS,
+  convertParsedData,
+  ConvertTargetFormat,
+  GAUSSIAN_CONVERT_PRESETS,
+  GaussianConvertPresetId,
+  getConvertFormatSpec,
+  getSuggestedOutputPath,
+  inferDefaultChargeAndMultiplicity,
   isOrcaInputContent,
   isOrcaOutputContent,
+  isSupportedFilePath,
+  ORCA_CONVERT_PRESETS,
+  OrcaConvertPresetId,
   parseAnyOrcaFile,
   ParsedOrcaData
 } from './parsers';
@@ -18,18 +29,6 @@ import {
   OrcaWorkspaceFilesProvider
 } from './views/sidebarViews';
 import { OrcaViewerPanel } from './webview/viewerPanel';
-
-const SUPPORTED_EXTENSIONS = new Set([
-  '.inp',
-  '.out',
-  '.orcaout',
-  '.xyz',
-  '.trj',
-  '.allxyz',
-  '.hess',
-  '.engrad',
-  '.log'
-]);
 
 const TEMPLATES: Record<string, string> = {
   'Opt + Freq (DFT: B3LYP-D3BJ/def2-TZVPP)': `%pal nprocs 16 end
@@ -139,13 +138,17 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.languages.registerHoverProvider(inpSelector, new OrcaHoverProvider())
   );
 
-  // Register DocumentSymbolProvider for all supported ORCA formats
+  // Register DocumentSymbolProvider for ORCA and supported molecular structure/input formats
+  // (using glob patterns for non-ORCA formats avoids hijacking syntax highlighting from other extensions)
   const allSymbolSelector: vscode.DocumentSelector = [
     { language: 'orca-input' },
     { language: 'orca-output' },
     { language: 'orca-xyz' },
     { language: 'orca-hess' },
-    { language: 'orca-engrad' }
+    { language: 'orca-engrad' },
+    { pattern: '**/*.{mol2,pdb,ent,sdf,mol,gro,gjf,com,cif,vasp,poscar}' },
+    { pattern: '**/POSCAR*' },
+    { pattern: '**/CONTCAR*' }
   ];
   context.subscriptions.push(
     vscode.languages.registerDocumentSymbolProvider(
@@ -156,6 +159,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // Parse cache to avoid re-parsing huge .out on every cursor move
   const parseCache = new Map<string, { version: number; data?: ParsedOrcaData }>();
+  let lastSupportedFilePath: string | undefined;
 
   function getParsedForDocument(doc: vscode.TextDocument): ParsedOrcaData | undefined {
     const key = doc.uri.toString();
@@ -163,8 +167,7 @@ export function activate(context: vscode.ExtensionContext): void {
     if (cached && cached.version === doc.version) {
       return cached.data;
     }
-    const ext = path.extname(doc.fileName).toLowerCase();
-    if (!SUPPORTED_EXTENSIONS.has(ext) && doc.languageId !== 'orca-input') {
+    if (!isSupportedFilePath(doc.uri.fsPath) && doc.languageId !== 'orca-input') {
       return undefined;
     }
     const cfg = vscode.workspace.getConfiguration('orcaHelper');
@@ -240,9 +243,12 @@ export function activate(context: vscode.ExtensionContext): void {
     summaryProvider.update(parsed);
 
     if (parsed) {
+      lastSupportedFilePath = doc.uri.fsPath;
       const parts = [`$(beaker) ORCA 6: ${parsed.formula}`];
       if (parsed.finalEnergyEh !== undefined) {
         parts.push(`${parsed.finalEnergyEh.toFixed(6)} Eh`);
+      } else if (parsed.fileType !== 'orca-input' && parsed.fileType !== 'orca-output') {
+        parts.push(`${parsed.nAtoms} atoms`);
       }
       if (parsed.optCycles.length > 0) {
         parts.push(
@@ -283,7 +289,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
     if (!targetPath || text === undefined) {
       vscode.window.showWarningMessage(
-        'Open an ORCA file (.inp, .out, _trj.xyz, .trj, .allxyz, .hess, .engrad) first.'
+        'Open a supported chemistry file (.inp, .out, .xyz, .mol2, .pdb, .sdf, .mol, .gro, .gjf, .com, .cif, .vasp, .hess, .engrad) first.'
       );
       return;
     }
@@ -296,21 +302,470 @@ export function activate(context: vscode.ExtensionContext): void {
     );
     if (!rawParsed) {
       vscode.window.showWarningMessage(
-        `"${path.basename(targetPath)}" does not appear to be a recognized ORCA 6 file.`
+        `"${path.basename(targetPath)}" does not appear to be a recognized ORCA or molecular structure file.`
       );
       return;
     }
 
     const parsed = enrichParsedWithSiblingHess(rawParsed);
+    lastSupportedFilePath = targetPath;
     outlineProvider.update(parsed);
     summaryProvider.update(parsed);
     OrcaViewerPanel.createOrShow(context.extensionUri, parsed);
+  }
+
+  function loadAndParsePath(filePath: string): ParsedOrcaData | undefined {
+    const openDoc = vscode.workspace.textDocuments.find((d) => d.uri.fsPath === filePath);
+    let text: string | undefined;
+    if (openDoc) {
+      text = openDoc.getText();
+    } else if (fs.existsSync(filePath)) {
+      text = fs.readFileSync(filePath, 'utf8');
+    }
+    if (text === undefined) {
+      return undefined;
+    }
+    const cfg = vscode.workspace.getConfiguration('orcaHelper');
+    const raw = parseAnyOrcaFile(text, filePath, cfg.get<number>('shortContactThreshold', 0.5));
+    return raw ? enrichParsedWithSiblingHess(raw) : undefined;
+  }
+
+  function makeUniqueFilePath(candidate: string): string {
+    if (!fs.existsSync(candidate)) {
+      return candidate;
+    }
+    const dir = path.dirname(candidate);
+    const ext = path.extname(candidate);
+    const stem = ext ? path.basename(candidate, ext) : path.basename(candidate);
+    let counter = 1;
+    let next = path.join(dir, `${stem}_converted${ext}`);
+    while (fs.existsSync(next)) {
+      counter++;
+      next = path.join(dir, `${stem}_converted_${counter}${ext}`);
+    }
+    return next;
+  }
+
+  async function pickTargetFormat(
+    sourceExt?: string
+  ): Promise<ConvertTargetFormat | undefined> {
+    const lowerExt = (sourceExt ?? '').toLowerCase();
+    const sorted = [...CONVERT_FORMAT_SPECS].sort((a, b) => {
+      const aSame = a.ext === lowerExt ? 1 : 0;
+      const bSame = b.ext === lowerExt ? 1 : 0;
+      return aSame - bSame;
+    });
+
+    const pick = await vscode.window.showQuickPick(
+      sorted.map((s) => ({
+        label: s.label,
+        description: s.ext === lowerExt ? `${s.ext} (same extension)` : s.ext,
+        detail: s.description,
+        formatId: s.id
+      })),
+      {
+        title: 'Convert Molecular / Input Format',
+        placeHolder: 'Select target output format (will save in the input file folder)'
+      }
+    );
+    return pick?.formatId;
+  }
+
+  async function pickQcPreset(
+    targetFormat: ConvertTargetFormat,
+    sourceIsOrcaInput: boolean
+  ): Promise<{
+    orcaPreset?: OrcaConvertPresetId;
+    gaussianPreset?: GaussianConvertPresetId;
+  } | undefined> {
+    if (targetFormat === 'orca-inp') {
+      const items: {
+        label: string;
+        description: string;
+        presetId: OrcaConvertPresetId;
+      }[] = [];
+      if (sourceIsOrcaInput) {
+        items.push({
+          label: 'Keep Keywords from Source ORCA Input',
+          description: 'Preserve existing ! keywords',
+          presetId: 'preserve'
+        });
+      }
+      for (const p of ORCA_CONVERT_PRESETS) {
+        items.push({
+          label: p.label,
+          description: p.description,
+          presetId: p.id
+        });
+      }
+      const picked = await vscode.window.showQuickPick(items, {
+        title: 'ORCA 6 Input Header Template',
+        placeHolder: 'Choose ORCA 6 keywords / template for the converted .inp file'
+      });
+      if (!picked) {
+        return undefined;
+      }
+      return { orcaPreset: picked.presetId };
+    }
+
+    if (targetFormat === 'gjf' || targetFormat === 'com') {
+      const picked = await vscode.window.showQuickPick(
+        GAUSSIAN_CONVERT_PRESETS.map((p) => ({
+          label: p.label,
+          description: p.description,
+          presetId: p.id
+        })),
+        {
+          title: 'Gaussian Input Route Template',
+          placeHolder: 'Choose Gaussian route header for the converted file'
+        }
+      );
+      if (!picked) {
+        return undefined;
+      }
+      return { gaussianPreset: picked.presetId };
+    }
+
+    return {};
+  }
+
+  async function convertSingleFileInteractive(
+    sourcePath: string,
+    initialFrameIndex?: number
+  ): Promise<void> {
+    const parsed = loadAndParsePath(sourcePath);
+    if (!parsed || parsed.frames.length === 0) {
+      vscode.window.showWarningMessage(
+        `"${path.basename(sourcePath)}" does not contain a recognized molecular geometry to convert.`
+      );
+      return;
+    }
+
+    const sourceDir = path.dirname(sourcePath);
+    const targetFormat = await pickTargetFormat(path.extname(sourcePath));
+    if (!targetFormat) {
+      return;
+    }
+    const targetSpec = getConvertFormatSpec(targetFormat);
+
+    // Frame selection if multi-frame source
+    let frameSelection: 'last' | 'first' | 'all' | number = 'last';
+    if (parsed.frames.length > 1) {
+      const frameItems: {
+        label: string;
+        description: string;
+        sel: 'last' | 'first' | 'all' | number;
+      }[] = [];
+      if (
+        initialFrameIndex !== undefined &&
+        initialFrameIndex >= 0 &&
+        initialFrameIndex < parsed.frames.length
+      ) {
+        frameItems.push({
+          label: `Current Viewer Frame (#${initialFrameIndex + 1})`,
+          description: parsed.frames[initialFrameIndex].label,
+          sel: initialFrameIndex
+        });
+      }
+      frameItems.push({
+        label: `Final / Last Frame (#${parsed.frames.length})`,
+        description: parsed.frames[parsed.frames.length - 1].label,
+        sel: 'last'
+      });
+      frameItems.push({
+        label: 'First Frame (#1)',
+        description: parsed.frames[0].label,
+        sel: 'first'
+      });
+      if (targetSpec.supportsMultiFrame) {
+        frameItems.push({
+          label: `All ${parsed.frames.length} Frames`,
+          description: `Export full multi-frame ${targetSpec.ext}`,
+          sel: 'all'
+        });
+      }
+
+      const framePick = await vscode.window.showQuickPick(frameItems, {
+        title: `Select Frame(s) from ${parsed.fileName}`,
+        placeHolder: 'Which geometry frame(s) should be converted?'
+      });
+      if (!framePick) {
+        return;
+      }
+      frameSelection = framePick.sel;
+    }
+
+    // QC input preset + charge/multiplicity confirmation
+    let orcaPreset: OrcaConvertPresetId | undefined;
+    let gaussianPreset: GaussianConvertPresetId | undefined;
+    let charge: number | undefined;
+    let multiplicity: number | undefined;
+
+    if (targetSpec.isQcInput) {
+      const presetChoice = await pickQcPreset(targetFormat, parsed.fileType === 'orca-input');
+      if (!presetChoice) {
+        return;
+      }
+      orcaPreset = presetChoice.orcaPreset;
+      gaussianPreset = presetChoice.gaussianPreset;
+
+      const selectedFrame =
+        typeof frameSelection === 'number'
+          ? parsed.frames[frameSelection]
+          : frameSelection === 'first'
+            ? parsed.frames[0]
+            : parsed.frames[parsed.frames.length - 1];
+      const inferred = inferDefaultChargeAndMultiplicity(parsed, selectedFrame);
+
+      const cmInput = await vscode.window.showInputBox({
+        title: `Charge & Spin Multiplicity (${targetSpec.shortLabel})`,
+        value: `${inferred.charge} ${inferred.multiplicity}`,
+        prompt: `Format: <charge> <multiplicity> (auto-inferred: ${inferred.reason})`,
+        validateInput: (val) => {
+          const m = val.trim().match(/^([+-]?\d+)\s+(\d+)$/);
+          if (!m) {
+            return 'Enter two integers separated by a space, e.g. "0 1" or "-1 2".';
+          }
+          if (parseInt(m[2], 10) < 1) {
+            return 'Spin multiplicity must be >= 1.';
+          }
+          return undefined;
+        }
+      });
+      if (cmInput === undefined) {
+        return;
+      }
+      const cmMatch = cmInput.trim().match(/^([+-]?\d+)\s+(\d+)$/)!;
+      charge = parseInt(cmMatch[1], 10);
+      multiplicity = parseInt(cmMatch[2], 10);
+    }
+
+    // Output filename prompt defaulting directly into the input file's folder
+    const suggestedPath = getSuggestedOutputPath(sourcePath, targetFormat);
+    const defaultFileName = path.basename(suggestedPath);
+    const stemLen = Math.max(0, defaultFileName.length - targetSpec.ext.length);
+
+    const fileInput = await vscode.window.showInputBox({
+      title: `Save Converted ${targetSpec.shortLabel} in Input Folder`,
+      value: defaultFileName,
+      valueSelection: [0, stemLen],
+      prompt: `Folder: ${sourceDir} — Press Enter to save in this input folder, or edit filename / relative path`,
+      validateInput: (val) => {
+        if (!val.trim()) {
+          return 'Filename cannot be empty.';
+        }
+        return undefined;
+      }
+    });
+    if (!fileInput) {
+      return;
+    }
+
+    const trimmedInput = fileInput.trim();
+    let outPath = path.isAbsolute(trimmedInput)
+      ? trimmedInput
+      : path.resolve(sourceDir, trimmedInput);
+
+    if (fs.existsSync(outPath)) {
+      const uniqueAlt = makeUniqueFilePath(outPath);
+      const conflictPick = await vscode.window.showQuickPick(
+        [
+          {
+            label: `Overwrite ${path.basename(outPath)}`,
+            description: path.dirname(outPath),
+            action: 'overwrite' as const
+          },
+          {
+            label: `Save as ${path.basename(uniqueAlt)}`,
+            description: 'Keep existing file untouched',
+            action: 'rename' as const
+          },
+          {
+            label: 'Cancel',
+            description: '',
+            action: 'cancel' as const
+          }
+        ],
+        {
+          title: `"${path.basename(outPath)}" already exists`,
+          placeHolder: 'Choose how to handle existing file in input folder'
+        }
+      );
+      if (!conflictPick || conflictPick.action === 'cancel') {
+        return;
+      }
+      if (conflictPick.action === 'rename') {
+        outPath = uniqueAlt;
+      }
+    }
+
+    try {
+      const result = convertParsedData(parsed, {
+        targetFormat,
+        frameSelection,
+        charge,
+        multiplicity,
+        orcaPreset,
+        gaussianPreset
+      });
+
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, result.content, 'utf8');
+      workspaceProvider.refresh();
+      OrcaViewerPanel.refreshRelatedIfOpen(sourcePath);
+
+      const warnSuffix = result.warnings.length > 0 ? ` (${result.warnings.join(' ')})` : '';
+      const frameNote = result.frameCount > 1 ? `, ${result.frameCount} frames` : '';
+      const action = await vscode.window.showInformationMessage(
+        `Saved ${path.basename(outPath)} (${result.atomCount} atoms${frameNote}) in ${path.basename(path.dirname(outPath))}/${warnSuffix}`,
+        'Open File',
+        'Open in 3D Viewer'
+      );
+      if (action === 'Open File') {
+        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(outPath));
+        await vscode.window.showTextDocument(doc);
+      } else if (action === 'Open in 3D Viewer') {
+        await openViewerForUri(vscode.Uri.file(outPath));
+      }
+    } catch (err) {
+      vscode.window.showErrorMessage(
+        `Failed to convert "${parsed.fileName}": ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  async function convertBatchFilesInteractive(uris: vscode.Uri[]): Promise<void> {
+    const targetFormat = await pickTargetFormat();
+    if (!targetFormat) {
+      return;
+    }
+    const targetSpec = getConvertFormatSpec(targetFormat);
+
+    let orcaPreset: OrcaConvertPresetId | undefined;
+    let gaussianPreset: GaussianConvertPresetId | undefined;
+    if (targetSpec.isQcInput) {
+      const presetChoice = await pickQcPreset(targetFormat, false);
+      if (!presetChoice) {
+        return;
+      }
+      orcaPreset = presetChoice.orcaPreset;
+      gaussianPreset = presetChoice.gaussianPreset;
+    }
+
+    let conflictPolicy: 'overwrite' | 'skip' | 'rename' = 'rename';
+    const hasConflicts = uris.some((u) =>
+      fs.existsSync(getSuggestedOutputPath(u.fsPath, targetFormat))
+    );
+    if (hasConflicts) {
+      const pick = await vscode.window.showQuickPick(
+        [
+          {
+            label: 'Add _converted suffix for existing files',
+            description: 'Recommended — avoids overwriting existing files',
+            policy: 'rename' as const
+          },
+          {
+            label: 'Overwrite existing files',
+            description: 'Replace matching target files in each folder',
+            policy: 'overwrite' as const
+          },
+          {
+            label: 'Skip existing files',
+            description: 'Only write files that do not yet exist',
+            policy: 'skip' as const
+          }
+        ],
+        {
+          title: 'Some converted files already exist',
+          placeHolder: 'Choose conflict policy for batch conversion'
+        }
+      );
+      if (!pick) {
+        return;
+      }
+      conflictPolicy = pick.policy;
+    }
+
+    let converted = 0;
+    let skipped = 0;
+    const errors: string[] = [];
+
+    for (const uri of uris) {
+      const srcPath = uri.fsPath;
+      try {
+        const parsed = loadAndParsePath(srcPath);
+        if (!parsed || parsed.frames.length === 0) {
+          skipped++;
+          continue;
+        }
+        let outPath = getSuggestedOutputPath(srcPath, targetFormat);
+        if (fs.existsSync(outPath)) {
+          if (conflictPolicy === 'skip') {
+            skipped++;
+            continue;
+          }
+          if (conflictPolicy === 'rename') {
+            outPath = makeUniqueFilePath(outPath);
+          }
+        }
+        const result = convertParsedData(parsed, {
+          targetFormat,
+          frameSelection: targetSpec.supportsMultiFrame && parsed.frames.length > 1 ? 'all' : 'last',
+          orcaPreset,
+          gaussianPreset
+        });
+        fs.writeFileSync(outPath, result.content, 'utf8');
+        converted++;
+      } catch (err) {
+        errors.push(`${path.basename(srcPath)}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    workspaceProvider.refresh();
+    const parts = [`Converted ${converted} file(s) to ${targetSpec.ext} (saved in each input's folder)`];
+    if (skipped > 0) parts.push(`${skipped} skipped`);
+    if (errors.length > 0) parts.push(`${errors.length} failed`);
+    if (errors.length > 0) {
+      vscode.window.showWarningMessage(`${parts.join(', ')}. First error: ${errors[0]}`);
+    } else {
+      vscode.window.showInformationMessage(`${parts.join(', ')}.`);
+    }
+  }
+
+  async function runConvertCommand(
+    uri?: vscode.Uri,
+    secondArg?: number | vscode.Uri[]
+  ): Promise<void> {
+    if (Array.isArray(secondArg) && secondArg.length > 1) {
+      await convertBatchFilesInteractive(secondArg);
+      return;
+    }
+    const initialFrameIndex = typeof secondArg === 'number' ? secondArg : undefined;
+    const targetPath =
+      uri?.fsPath ??
+      vscode.window.activeTextEditor?.document.uri.fsPath ??
+      lastSupportedFilePath;
+    if (!targetPath) {
+      vscode.window.showWarningMessage(
+        'Open or select a supported chemistry file (.inp, .mol2, .xyz, .pdb, .sdf, .gro, .gjf, .out, ...) first.'
+      );
+      return;
+    }
+    await convertSingleFileInteractive(targetPath, initialFrameIndex);
   }
 
   context.subscriptions.push(
     vscode.commands.registerCommand('orcaHelper.openViewer', () => openViewerForUri()),
     vscode.commands.registerCommand('orcaHelper.openViewerFromExplorer', (uri: vscode.Uri) =>
       openViewerForUri(uri)
+    ),
+    vscode.commands.registerCommand(
+      'orcaHelper.convertFormat',
+      (uri?: vscode.Uri, frameIndex?: number) => runConvertCommand(uri, frameIndex)
+    ),
+    vscode.commands.registerCommand(
+      'orcaHelper.convertFormatFromExplorer',
+      (uri?: vscode.Uri, selectedUris?: vscode.Uri[]) => runConvertCommand(uri, selectedUris)
     ),
     vscode.commands.registerCommand('orcaHelper.refreshOutline', () => {
       parseCache.clear();
@@ -363,7 +818,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const related = findRelatedOrcaFiles(doc.uri.fsPath);
       if (related.length === 0) {
         vscode.window.showInformationMessage(
-          `No sibling ORCA files found for "${path.basename(doc.uri.fsPath)}".`
+          `No sibling structure or ORCA files found for "${path.basename(doc.uri.fsPath)}".`
         );
         return;
       }
@@ -424,16 +879,26 @@ export function activate(context: vscode.ExtensionContext): void {
       });
     }),
     vscode.workspace.onDidChangeTextDocument((e) => {
-      if (
+      const isOrcaInp =
         e.document.languageId === 'orca-input' ||
-        e.document.fileName.toLowerCase().endsWith('.inp')
-      ) {
+        e.document.fileName.toLowerCase().endsWith('.inp');
+      const isSmallEditableStructure =
+        !isOrcaInp &&
+        isSupportedFilePath(e.document.uri.fsPath) &&
+        e.document.lineCount <= 5000 &&
+        !e.document.fileName.toLowerCase().endsWith('.out') &&
+        !e.document.fileName.toLowerCase().endsWith('.log') &&
+        !e.document.fileName.toLowerCase().endsWith('.orcaout');
+
+      if (isOrcaInp || isSmallEditableStructure) {
         if (changeTimer) {
           clearTimeout(changeTimer);
         }
         changeTimer = setTimeout(() => {
-          void maybeAutoDetectOrcaLanguage(e.document).then(() => {
-            diagnostics.validateDocument(e.document);
+          const refresh = () => {
+            if (isOrcaInp) {
+              diagnostics.validateDocument(e.document);
+            }
             if (vscode.window.activeTextEditor?.document === e.document) {
               parseCache.delete(e.document.uri.toString());
               const parsed = getParsedForDocument(e.document);
@@ -443,7 +908,12 @@ export function activate(context: vscode.ExtensionContext): void {
                 OrcaViewerPanel.updateIfOpen(enrichParsedWithSiblingHess(parsed));
               }
             }
-          });
+          };
+          if (isOrcaInp) {
+            void maybeAutoDetectOrcaLanguage(e.document).then(refresh);
+          } else {
+            refresh();
+          }
         }, 350);
       }
     }),

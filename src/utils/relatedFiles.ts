@@ -5,7 +5,7 @@ import { ParsedOrcaData, parseHessContent } from '../parsers';
 export interface RelatedOrcaFile {
   filePath: string;
   fileName: string;
-  kind: 'traj' | 'hess' | 'out' | 'inp' | 'xyz' | 'engrad' | 'prop';
+  kind: 'traj' | 'hess' | 'out' | 'inp' | 'xyz' | 'engrad' | 'prop' | 'mol';
   tag: string;
 }
 
@@ -49,8 +49,17 @@ export function findRelatedOrcaFiles(filePath: string): RelatedOrcaFile[] {
     { suffix: '.hess', kind: 'hess', tag: 'Vibrations' },
     { suffix: '.out', kind: 'out', tag: 'Output' },
     { suffix: '.orcaout', kind: 'out', tag: 'Output' },
-    { suffix: '.inp', kind: 'inp', tag: 'Input' },
+    { suffix: '.inp', kind: 'inp', tag: 'ORCA Inp' },
     { suffix: '.xyz', kind: 'xyz', tag: 'XYZ' },
+    { suffix: '.mol2', kind: 'mol', tag: 'MOL2' },
+    { suffix: '.pdb', kind: 'mol', tag: 'PDB' },
+    { suffix: '.sdf', kind: 'mol', tag: 'SDF' },
+    { suffix: '.mol', kind: 'mol', tag: 'MOL' },
+    { suffix: '.gro', kind: 'mol', tag: 'GRO' },
+    { suffix: '.gjf', kind: 'inp', tag: 'Gaussian' },
+    { suffix: '.com', kind: 'inp', tag: 'Gaussian' },
+    { suffix: '.cif', kind: 'mol', tag: 'CIF' },
+    { suffix: '.vasp', kind: 'mol', tag: 'VASP' },
     { suffix: '.engrad', kind: 'engrad', tag: 'Gradients' },
     { suffix: '.property.txt', kind: 'prop', tag: 'Property' }
   ];
